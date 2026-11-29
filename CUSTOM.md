@@ -1,0 +1,40 @@
+# Build personal de RustDesk
+
+Fork de `rustdesk/rustdesk` para uso propio (reemplazo de AnyDesk).
+Branch de trabajo: `custom` = tag upstream + parches mínimos.
+
+## Qué cambia respecto a upstream
+- `.github/workflows/flutter-build.yml`: apagados Android, iOS, Linux, Sciter, SBOM,
+  firma/metadata; solo quedan **Windows x64** y **macOS arm64**. El recorte lo hace
+  `.github/custom/trim_workflow.py` (se re-ejecuta en cada update).
+- `.github/workflows/custom-build.yml`: disparador manual.
+- Servidores: los públicos de RustDesk (sin cambios en el código).
+
+## Compilar
+```sh
+gh workflow run custom-build.yml -f tag=custom-1.5.3
+gh run watch            # ~40-60 min
+gh release download custom-1.5.3 -D ~/Downloads/rustdesk-build
+```
+Salida: `rustdesk-<ver>-aarch64.dmg` (Mac), `rustdesk-<ver>-x86_64.exe` (instalador
+portable) y `.msi` (Windows).
+
+## Instalar sin firma
+- **Mac**: arrastrar a /Applications y `xattr -cr /Applications/RustDesk.app`.
+  Luego dar permisos en Ajustes > Privacidad: Accesibilidad, Grabación de pantalla,
+  Acceso total al disco (según uso).
+- **Windows**: SmartScreen avisa "editor desconocido" > Más información > Ejecutar de todos modos.
+
+## Actualizar a un release nuevo de upstream
+```sh
+.github/custom/update.sh 1.5.4
+git push --force-with-lease origin custom
+gh workflow run custom-build.yml -f tag=custom-1.5.4
+```
+Parches propios (ej. servidor fijo, cambios de UI): guardarlos como
+`.github/custom/patches/NN-nombre.patch` (`git diff > ...`); `update.sh` los re-aplica.
+
+## Notas
+- El updater interno de RustDesk apunta a releases oficiales. No actualizar desde la app;
+  usar este flujo.
+- Licencia AGPL-3.0 (igual que upstream).

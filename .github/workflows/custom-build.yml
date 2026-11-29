@@ -1,0 +1,22 @@
+name: Custom build (Windows x64 + macOS arm64)
+
+# Manual only. Builds the Flutter desktop clients through the upstream
+# flutter-build.yml (trimmed in this fork) and publishes a pre-release.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish to (created if missing)"
+        required: true
+        default: "custom-latest"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    uses: ./.github/workflows/flutter-build.yml
+    secrets: inherit
+    with:
+      upload-artifact: true
+      upload-tag: ${{ inputs.tag }}

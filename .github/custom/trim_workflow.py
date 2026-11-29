@@ -1,0 +1,53 @@
+import re, sys
+path = sys.argv[1]
+src = open(path).read().split("\n")
+
+DISABLE = ["generate-sbom", "build-for-windows-sciter", "build-rustdesk-ios",
+           "build-rustdesk-android", "build-rustdesk-android-universal",
+           "build-rustdesk-linux", "build-rustdesk-linux-drm", "build-rustdesk-linux-sciter",
+           "build-appimage", "build-flatpak", "publish_unsigned", "publish-update-metadata"]
+# publish-update-metadata job key is "publish-signed-update-metadata"
+DISABLE = [("publish-signed-update-metadata" if j == "publish-update-metadata" else j) for j in DISABLE]
+
+out, i, done = [], 0, set()
+while i < len(src):
+    line = src[i]
+    m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+    if m and m.group(1) in DISABLE:
+        job = m.group(1); done.add(job)
+        out.append(line); i += 1
+        # walk job header until 'steps:' or a 4-space key block we care about
+        replaced = False
+        header = []
+        while i < len(src) and not re.match(r"^    steps:", src[i]):
+            header.append(src[i]); i += 1
+        new = []
+        for h in header:
+            if re.match(r"^    if:", h):
+                new.append("    if: ${{ false }} # custom fork: disabled"); replaced = True
+            else:
+                new.append(h)
+        if not replaced:
+            new.insert(0, "    if: ${{ false }} # custom fork: disabled")
+        out.extend(new)
+        continue
+    out.append(line); i += 1
+
+missing = set(DISABLE) - done
+assert not missing, missing
+text = "\n".join(out)
+
+def drop(block_re, label):
+    global text
+    new, n = re.subn(block_re, "", text, count=1, flags=re.S)
+    assert n == 1, label
+    text = new
+
+# TopMostWindow ARM entry
+drop(r"          - \{\n              target: windows-11-arm,\n              platform: ARM64,\n            \}\n", "topmost arm")
+# Windows flutter aarch64 entry
+drop(r"          - \{\n              target: aarch64-pc-windows-msvc,\n              os: windows-11-arm,\n              arch: aarch64,\n              flutter-arch: arm64,.*?build-args: \"\",\n            \}\n", "win arm")
+# macOS x86_64 entry
+drop(r"          - \{\n              target: x86_64-apple-darwin,\n              os: macos-15-intel,.*?vcpkg-triplet: x64-osx,\n            \}\n", "mac intel")
+open(path, "w").write(text)
+print("ok", sorted(done))
