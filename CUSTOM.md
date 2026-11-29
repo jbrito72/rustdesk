@@ -8,6 +8,10 @@ Branch de trabajo: `custom` = tag upstream + parches mínimos.
   firma/metadata; solo quedan **Windows x64** y **macOS arm64**. El recorte lo hace
   `.github/custom/trim_workflow.py` (se re-ejecuta en cada update).
 - `.github/workflows/custom-build.yml`: disparador manual.
+- Mac: paso extra que firma ad-hoc la app (`.github/custom/sign-adhoc.sh`). Sin él, la app
+  aborta al abrir: `FlutterMacOS.framework` viene firmado por Flutter (otro Team ID) y
+  `Contents/MacOS/service` se agrega después de firmar. No usar `--options runtime` con
+  firma ad-hoc (reactiva library validation y vuelve a fallar).
 - Servidores: los públicos de RustDesk (sin cambios en el código).
 
 ## Compilar
@@ -22,7 +26,9 @@ portable) y `.msi` (Windows).
 ## Instalar sin firma
 - **Mac**: arrastrar a /Applications y `xattr -cr /Applications/RustDesk.app`.
   Luego dar permisos en Ajustes > Privacidad: Accesibilidad, Grabación de pantalla,
-  Acceso total al disco (según uso).
+  Acceso total al disco (según uso). Al ser firma ad-hoc, macOS trata cada versión nueva
+  como app distinta: hay que volver a conceder esos permisos tras cada update
+  (quitar el RustDesk viejo de la lista y agregar el nuevo).
 - **Windows**: SmartScreen avisa "editor desconocido" > Más información > Ejecutar de todos modos.
 
 ## Actualizar a un release nuevo de upstream

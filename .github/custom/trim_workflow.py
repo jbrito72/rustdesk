@@ -49,5 +49,17 @@ drop(r"          - \{\n              target: windows-11-arm,\n              plat
 drop(r"          - \{\n              target: aarch64-pc-windows-msvc,\n              os: windows-11-arm,\n              arch: aarch64,\n              flutter-arch: arm64,.*?build-args: \"\",\n            \}\n", "win arm")
 # macOS x86_64 entry
 drop(r"          - \{\n              target: x86_64-apple-darwin,\n              os: macos-15-intel,.*?vcpkg-triplet: x64-osx,\n            \}\n", "mac intel")
+# Ad-hoc sign the macOS app before the dmg is made (no Apple certificate here);
+# without it FlutterMacOS.framework's Team ID mismatches and the app aborts at launch.
+ANCHOR = "      - name: create unsigned dmg\n"
+assert text.count(ANCHOR) == 1, "create unsigned dmg anchor"
+STEP = (
+    "      - name: Ad-hoc sign app (custom fork, no Apple certificate)\n"
+    "        if: env.UPLOAD_ARTIFACT == 'true' && env.MACOS_P12_BASE64 == null\n"
+    "        run: bash .github/custom/sign-adhoc.sh ./flutter/build/macos/Build/Products/Release/RustDesk.app ./flutter/macos/Runner/Release.entitlements\n"
+    "\n"
+)
+text = text.replace(ANCHOR, STEP + ANCHOR, 1)
+
 open(path, "w").write(text)
 print("ok", sorted(done))
