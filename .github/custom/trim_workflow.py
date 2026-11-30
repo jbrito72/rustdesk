@@ -68,6 +68,7 @@ SERVER_STEP = (
     "        env:\n"
     "          RD_SERVER_HOST: ${{ vars.RD_SERVER_HOST }}\n"
     "          RD_SERVER_KEY: ${{ vars.RD_SERVER_KEY }}\n"
+    "          RD_API_URL: ${{ vars.RD_API_URL }}\n"
     "        run: python3 .github/custom/apply_server.py\n"
     "\n"
 )

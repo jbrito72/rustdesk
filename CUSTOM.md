@@ -47,6 +47,14 @@ gh workflow run custom-build.yml -f tag=custom-1.5.4
 Parches propios (ej. servidor fijo, cambios de UI): guardarlos como
 `.github/custom/patches/NN-nombre.patch` (`git diff > ...`); `update.sh` los re-aplica.
 
+## Panel de administración (opcional, ya desplegado)
+`deploy/panel/` trae el panel comunitario `rustdesk-api-server-pro` endurecido (imagen propia, nginx con
+límites, administrador solo por túnel SSH). Ver `deploy/panel/README.md`. Para que los clientes reporten a
+ese panel hay que definir la variable del repo `RD_API_URL` (https://host, sin ruta) y recompilar:
+`gh variable set RD_API_URL --body https://<host-del-panel> -R jbrito72/rustdesk`.
+Sin esa variable los clientes no envían nada a ningún lado (la API por defecto es la pública de RustDesk y
+el cliente omite la sincronización con ella).
+
 ## Notas
 - El updater interno de RustDesk apunta a releases oficiales. No actualizar desde la app;
   usar este flujo.

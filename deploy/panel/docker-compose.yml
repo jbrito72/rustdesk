@@ -1,0 +1,29 @@
+# Runs on the server in /opt/rustdesk-api (next to /opt/rustdesk-server).
+# The panel only listens on 127.0.0.1:21114 of the host: nginx exposes /api/ to the
+# clients over HTTPS, the admin UI is reached through an SSH tunnel only.
+services:
+  panel:
+    image: rd-panel:${PANEL_TAG:?set PANEL_TAG, e.g. 749b84f}
+    container_name: rd-panel
+    # `sync` creates/updates the tables, then the server starts.
+    entrypoint: ["sh", "-c", "/app/panel sync && exec /app/panel start"]
+    ports:
+      - "127.0.0.1:21114:8080"
+    volumes:
+      - ./data:/app/data        # server.yaml + server.db (host dir must be 700, owner 10001)
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

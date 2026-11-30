@@ -1,0 +1,19 @@
+# Copy to /opt/rustdesk-api/data/server.yaml, replace __SIGN_KEY__ with a random
+# 40-char string (openssl rand -base64 48 | tr -dc A-Za-z0-9 | head -c 40) and chmod 600.
+# Never commit the real file: it holds the token signing key.
+signKey: "__SIGN_KEY__"
+debugMode: false
+db:
+  driver: "sqlite"
+  dsn: "/app/data/server.db"
+  timeZone: "America/Guayaquil"
+  showSql: false
+httpConfig:
+  printRequestLog: false   # would log request details, tokens included
+  staticdir: "/app/dist"
+  port: ":8080"
+jobsConfig:
+  deviceCheckJob:
+    duration: 30
+# smtpConfig intentionally omitted: e-mail login verification is not used.
+# Do NOT set the E2E_SKIP_CAPTCHA environment variable (it disables the admin captcha).

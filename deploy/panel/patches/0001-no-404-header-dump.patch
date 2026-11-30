@@ -1,0 +1,20 @@
+diff --git a/backend/app/main.go b/backend/app/main.go
+index 6357190..9f8fd6b 100644
+--- a/backend/app/main.go
++++ b/backend/app/main.go
+@@ -20,13 +20,10 @@ func newApp(cfg *config.ServerConfig) (*iris.Application, error) {
+ 	app.RegisterDependency(dbEngine, cfg)
+ 
+ 	app.OnErrorCode(iris.StatusNotFound, func(context iris.Context) {
++		// custom fork: log only method and URI. The upstream version also dumped
++		// every header (Authorization tokens included) and the body to stdout.
+ 		requestInfo := fmt.Sprintf("(404)▶ %s:%s", context.Method(), context.Request().RequestURI)
+-		body, _ := context.GetBody()
+ 		context.Application().Logger().Info(requestInfo)
+-		for header, value := range context.Request().Header {
+-			fmt.Println(header+":", value)
+-		}
+-		fmt.Println(string(body))
+ 	})
+ 
+ 	app.Use(iris.Compression)

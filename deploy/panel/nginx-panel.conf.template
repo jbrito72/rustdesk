@@ -1,0 +1,67 @@
+# /etc/nginx/sites-available/rd-panel  (replace __HOST__ with the panel hostname)
+#
+# Explicit server_name only; NEVER mark these as default_server (see nginx-default-reject.conf).
+#
+# Public: ONLY /api/ (what the RustDesk clients talk to), over HTTPS, rate limited.
+# Everything else, including the admin UI and /admin/, answers 404 here; the admin UI is
+# reached through an SSH tunnel straight to 127.0.0.1:21114.
+#
+# Why the limits: heartbeat/sysinfo/audit endpoints are unauthenticated by protocol and
+# /api/login has no attempt limit or lockout of its own.
+
+limit_req_zone  $binary_remote_addr zone=rdp_login:10m rate=6r/m;
+limit_req_zone  $binary_remote_addr zone=rdp_api:10m   rate=30r/s;
+limit_conn_zone $binary_remote_addr zone=rdp_conn:10m;
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name __HOST__;
+
+    location /.well-known/acme-challenge/ { root /var/www/html; }
+    location / { return 301 https://$host$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name __HOST__;
+
+    ssl_certificate     /etc/letsencrypt/live/__HOST__/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/__HOST__/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:rdp_ssl:5m;
+
+    server_tokens off;
+    add_header X-Content-Type-Options nosniff always;
+
+    client_max_body_size 256k;
+    client_header_timeout 10s;
+    client_body_timeout 10s;
+    send_timeout 30s;
+    limit_conn rdp_conn 50;
+
+    location = /api/login {
+        limit_req zone=rdp_login burst=6 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:21114;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 30s;
+    }
+
+    location /api/ {
+        limit_req zone=rdp_api burst=100 nodelay;
+        limit_req_status 429;
+        client_max_body_size 2m;          # address book sync can be larger
+        proxy_pass http://127.0.0.1:21114;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 30s;
+    }
+
+    location / { return 404; }
+}

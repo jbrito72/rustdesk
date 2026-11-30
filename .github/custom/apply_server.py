@@ -50,3 +50,23 @@ with open(CONFIG, "w", encoding="utf-8", newline="") as f:
     f.write(src)
 
 print("server baked in: host=%s key=%s...%s" % (host, key[:4], key[-4:]))
+
+# Optional: our own API/panel URL. Without it the client falls back to
+# https://admin.rustdesk.com, and because that host is "public" it then never sends
+# heartbeat/sysinfo/audit anywhere. With it, clients report to our panel.
+api_url = os.environ.get("RD_API_URL", "").strip().rstrip("/")
+if api_url:
+    if not re.fullmatch(r"https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{2,5})?", api_url):
+        sys.exit("RD_API_URL must be https://host[:port] with no path")
+    common = os.path.join("src", "common.rs")
+    with open(common, encoding="utf-8", newline="") as f:
+        csrc = f.read()
+    old = '"https://admin.rustdesk.com".to_owned()'
+    if csrc.count(old) != 1:
+        sys.exit("could not find the admin.rustdesk.com default in %s (upstream changed?)" % common)
+    csrc = csrc.replace(old, '"%s".to_owned()' % api_url)
+    with open(common, "w", encoding="utf-8", newline="") as f:
+        f.write(csrc)
+    print("api server baked in: %s" % api_url)
+else:
+    print("RD_API_URL not set: no API/panel baked in")

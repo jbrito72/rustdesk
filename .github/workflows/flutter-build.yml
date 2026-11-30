@@ -322,6 +322,7 @@ jobs:
         env:
           RD_SERVER_HOST: ${{ vars.RD_SERVER_HOST }}
           RD_SERVER_KEY: ${{ vars.RD_SERVER_KEY }}
+          RD_API_URL: ${{ vars.RD_API_URL }}
         run: python3 .github/custom/apply_server.py
 
       - name: Build rustdesk
@@ -1090,6 +1091,7 @@ jobs:
         env:
           RD_SERVER_HOST: ${{ vars.RD_SERVER_HOST }}
           RD_SERVER_KEY: ${{ vars.RD_SERVER_KEY }}
+          RD_API_URL: ${{ vars.RD_API_URL }}
         run: python3 .github/custom/apply_server.py
 
       - name: Build rustdesk
