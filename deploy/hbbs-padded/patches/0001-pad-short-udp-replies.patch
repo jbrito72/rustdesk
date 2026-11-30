@@ -1,0 +1,63 @@
+diff --git a/src/rendezvous_server.rs b/src/rendezvous_server.rs
+index dff45eb..515ca54 100644
+--- a/src/rendezvous_server.rs
++++ b/src/rendezvous_server.rs
+@@ -418,10 +418,12 @@ impl RendezvousServer {
+                         self.pm.update_pk(id, peer, addr, rk.uuid, rk.pk, ip).await;
+                     }
+                     let mut msg_out = RendezvousMessage::new();
+-                    msg_out.set_register_pk_response(RegisterPkResponse {
++                    let mut rpr = RegisterPkResponse {
+                         result: register_pk_response::Result::OK.into(),
+                         ..Default::default()
+-                    });
++                    };
++                    pad_udp_reply(&mut rpr.special_fields);
++                    msg_out.set_register_pk_response(rpr);
+                     socket.send(&msg_out, addr).await?
+                 }
+                 Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
+@@ -597,10 +599,12 @@ impl RendezvousServer {
+             log::info!("IP change of {} from {} to {}", id, old, socket_addr);
+         }
+         let mut msg_out = RendezvousMessage::new();
+-        msg_out.set_register_peer_response(RegisterPeerResponse {
++        let mut rpr = RegisterPeerResponse {
+             request_pk,
+             ..Default::default()
+-        });
++        };
++        pad_udp_reply(&mut rpr.special_fields);
++        msg_out.set_register_peer_response(rpr);
+         socket.send(&msg_out, socket_addr).await
+     }
+ 
+@@ -1336,13 +1340,26 @@ async fn send_rk_res(
+     res: register_pk_response::Result,
+ ) -> ResultType<()> {
+     let mut msg_out = RendezvousMessage::new();
+-    msg_out.set_register_pk_response(RegisterPkResponse {
++    let mut rpr = RegisterPkResponse {
+         result: res.into(),
+         ..Default::default()
+-    });
++    };
++    pad_udp_reply(&mut rpr.special_fields);
++    msg_out.set_register_pk_response(rpr);
+     socket.send(&msg_out, addr).await
+ }
+ 
++/// custom fork: some networks silently drop UDP datagrams with a tiny payload. The reply hbbs
++/// sends to an already-registered peer is only 2 bytes, so the client never sees it and shows
++/// "not ready" even though the server sees it online. Pad the short UDP replies with an unknown
++/// protobuf field (number 15, 8 zero bytes): every protobuf parser ignores unknown fields, and
++/// the datagram grows to 10+ bytes.
++fn pad_udp_reply(special_fields: &mut hbb_common::protobuf::SpecialFields) {
++    special_fields
++        .mut_unknown_fields()
++        .add_length_delimited(15, vec![0u8; 8]);
++}
++
+ async fn create_udp_listener(port: i32, rmem: usize) -> ResultType<FramedSocket> {
+     let addr = SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), port as _);
+     if let Ok(s) = FramedSocket::new_reuse(&addr, true, rmem).await {
