@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Instala RustDesk en una PC Windows, la apunta a un servidor propio y deja el acceso desatendido listo.
 
@@ -83,8 +83,12 @@ function Invoke-Rd([string]$Exe, [string[]]$Arguments, [bool]$Fallback = $true) 
     # RustDesk es una aplicación "de ventana": su salida no llega a la consola, por eso se redirige a archivos
     $o = [IO.Path]::GetTempFileName(); $e = [IO.Path]::GetTempFileName()
     try {
-        $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -NoNewWindow -Wait -PassThru `
+        $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -NoNewWindow -PassThru `
              -RedirectStandardOutput $o -RedirectStandardError $e
+        if (-not $p.WaitForExit(60000)) {
+            try { $p.Kill() } catch { }
+            throw "RustDesk no respondió a '$($Arguments[0])' en 60 s."
+        }
         $text = ((Get-Content -Raw -LiteralPath $o -ErrorAction SilentlyContinue) + '').Trim()
         if (-not $text -and $Fallback) {
             # alternativa (solo lecturas): forzar la espera con una tubería
@@ -182,8 +186,12 @@ try {
     # 3) instalación -----------------------------------------------------------------------------
     $rd = Join-Path $env:ProgramFiles 'RustDesk\RustDesk.exe'
     Write-Step 'Instalando en silencio'
-    $p = Start-Process -FilePath $installer -ArgumentList '--silent-install' -Wait -PassThru
-    Write-Ok "instalador terminó (código $($p.ExitCode))"
+    # OJO: Start-Process -Wait esperaría también a los procesos hijos (la app y la bandeja de RustDesk
+    # siguen corriendo tras instalar) y se quedaría colgado para siempre; se espera solo a este proceso.
+    $p = Start-Process -FilePath $installer -ArgumentList '--silent-install' -PassThru
+    $null = $p.Handle   # PowerShell 5.1: sin esto ExitCode puede quedar vacío tras WaitForExit
+    if ($p.WaitForExit(180000)) { Write-Ok "instalador terminó (código $($p.ExitCode))" }
+    else { Write-Warn2 'El instalador sigue en ejecución tras 3 min; se continúa comprobando archivos y servicio.' }
     $deadline = (Get-Date).AddSeconds(120)
     while (-not (Test-Path -LiteralPath $rd) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 3 }
     if (-not (Test-Path -LiteralPath $rd)) { throw "No aparece $rd tras la instalación." }
