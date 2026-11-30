@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(grep -v -E '^\\\\s*$')",
+      "Bash(bash -n .github/custom/sign-app.sh)",
+      "Bash(ruby -ryaml -e 'YAML.load_file\\(\".github/workflows/sign-test.yml\"\\); puts \"yaml ok\"')"
+    ]
+  }
+}

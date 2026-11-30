@@ -1,0 +1,46 @@
+name: Sign test (macOS, self-signed certificate)
+
+# Quick (~3 min) check of .github/custom/sign-app.sh on a GitHub macOS runner, without rebuilding
+# RustDesk: it signs an already built app from a release. Each keychain mode runs in its own job.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Release whose aarch64 .dmg is used as sample app"
+        required: true
+        default: "custom-1.5.3-r4"
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [arg, list, default, trust]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Get a sample app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/dl
+          gh release download "${{ inputs.release }}" -R "${{ github.repository }}" -p '*aarch64.dmg' -D /tmp/dl
+          MNT="$(hdiutil attach -nobrowse -readonly /tmp/dl/*.dmg | tail -1 | awk -F'\t' '{print $NF}')"
+          ditto "$MNT/RustDesk.app" /tmp/RustDesk.app
+          hdiutil detach "$MNT" -quiet
+
+      - name: Sign (${{ matrix.mode }})
+        env:
+          SELFSIGN_P12_BASE64: ${{ secrets.MACOS_SELFSIGN_P12_BASE64 }}
+          SELFSIGN_P12_PASSWORD: ${{ secrets.MACOS_SELFSIGN_P12_PASSWORD }}
+          SIGN_KEYCHAIN_MODE: ${{ matrix.mode }}
+        run: bash -x .github/custom/sign-app.sh /tmp/RustDesk.app flutter/macos/Runner/Release.entitlements
+
+      - name: Result
+        run: |
+          codesign -dv --verbose=2 /tmp/RustDesk.app 2>&1 | grep -E 'Authority|Signature|Identifier'
+          codesign -d -r- /tmp/RustDesk.app 2>&1 | grep '^designated'

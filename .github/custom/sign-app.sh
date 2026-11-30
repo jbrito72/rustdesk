@@ -42,8 +42,26 @@ if [[ -n "${SELFSIGN_P12_BASE64:-}" ]]; then
   # explicit hash of the imported identity (the cert is self-signed, so not "valid" per `-v`)
   identity="$(security find-identity -p codesigning "$kc" | awk '/^ *[0-9]+\) [0-9A-F]{40}/ {print $2; exit}')"
   [[ -n "$identity" ]] || { echo "no code-signing identity found in the imported p12" >&2; exit 1; }
-  keychain_args=(--keychain "$kc")
-  echo "signing with self-signed identity ${identity:0:8}..."
+  # How codesign gets to the key. `arg` (--keychain) worked on a desktop macOS but failed on the
+  # macos-15 runner with "The specified item could not be found in the keychain"; the other modes
+  # are CI-only (they change the user's keychain search list / default keychain / trust settings)
+  # and exist so .github/workflows/sign-test.yml can find which one works there.
+  mode="${SIGN_KEYCHAIN_MODE:-arg}"
+  case "$mode" in
+    arg)
+      keychain_args=(--keychain "$kc") ;;
+    list|default|trust)
+      existing="$(security list-keychains -d user | tr -d '"' | tr '\n' ' ')"
+      # shellcheck disable=SC2086
+      security list-keychains -d user -s "$kc" $existing
+      if [[ "$mode" != list ]]; then security default-keychain -d user -s "$kc"; fi
+      if [[ "$mode" == trust ]]; then
+        openssl pkcs12 -in "$work/id.p12" -clcerts -nokeys -passin env:SELFSIGN_P12_PASSWORD -out "$work/cert.pem"
+        sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$work/cert.pem"
+      fi ;;
+    *) echo "unknown SIGN_KEYCHAIN_MODE=$mode" >&2; exit 1 ;;
+  esac
+  echo "signing with self-signed identity ${identity:0:8}... (keychain mode: $mode)"
 else
   echo "signing ad-hoc (no SELFSIGN_P12_BASE64)"
 fi
