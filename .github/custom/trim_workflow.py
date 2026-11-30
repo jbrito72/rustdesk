@@ -49,14 +49,19 @@ drop(r"          - \{\n              target: windows-11-arm,\n              plat
 drop(r"          - \{\n              target: aarch64-pc-windows-msvc,\n              os: windows-11-arm,\n              arch: aarch64,\n              flutter-arch: arm64,.*?build-args: \"\",\n            \}\n", "win arm")
 # macOS x86_64 entry
 drop(r"          - \{\n              target: x86_64-apple-darwin,\n              os: macos-15-intel,.*?vcpkg-triplet: x64-osx,\n            \}\n", "mac intel")
-# Ad-hoc sign the macOS app before the dmg is made (no Apple certificate here);
-# without it FlutterMacOS.framework's Team ID mismatches and the app aborts at launch.
+# Re-sign the macOS app before the dmg is made (no Apple certificate here). Without it
+# FlutterMacOS.framework's Team ID mismatches and the app aborts at launch. With the self-signed
+# certificate (repo secrets) the designated requirement is the same on every build, so macOS keeps
+# the Accessibility / Screen Recording grants across updates; without the secrets it signs ad-hoc.
 ANCHOR = "      - name: create unsigned dmg\n"
 assert text.count(ANCHOR) == 1, "create unsigned dmg anchor"
 STEP = (
-    "      - name: Ad-hoc sign app (custom fork, no Apple certificate)\n"
+    "      - name: Sign app (custom fork, self-signed certificate with ad-hoc fallback)\n"
     "        if: env.UPLOAD_ARTIFACT == 'true' && env.MACOS_P12_BASE64 == null\n"
-    "        run: bash .github/custom/sign-adhoc.sh ./flutter/build/macos/Build/Products/Release/RustDesk.app ./flutter/macos/Runner/Release.entitlements\n"
+    "        env:\n"
+    "          SELFSIGN_P12_BASE64: ${{ secrets.MACOS_SELFSIGN_P12_BASE64 }}\n"
+    "          SELFSIGN_P12_PASSWORD: ${{ secrets.MACOS_SELFSIGN_P12_PASSWORD }}\n"
+    "        run: bash .github/custom/sign-app.sh ./flutter/build/macos/Build/Products/Release/RustDesk.app ./flutter/macos/Runner/Release.entitlements\n"
     "\n"
 )
 text = text.replace(ANCHOR, STEP + ANCHOR, 1)

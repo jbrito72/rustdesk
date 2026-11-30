@@ -1124,9 +1124,12 @@ jobs:
           # Opt-in, and its macOS tests run nowhere else.
           cargo test --locked --release -p clipboard --features unix-file-copy-paste
 
-      - name: Ad-hoc sign app (custom fork, no Apple certificate)
+      - name: Sign app (custom fork, self-signed certificate with ad-hoc fallback)
         if: env.UPLOAD_ARTIFACT == 'true' && env.MACOS_P12_BASE64 == null
-        run: bash .github/custom/sign-adhoc.sh ./flutter/build/macos/Build/Products/Release/RustDesk.app ./flutter/macos/Runner/Release.entitlements
+        env:
+          SELFSIGN_P12_BASE64: ${{ secrets.MACOS_SELFSIGN_P12_BASE64 }}
+          SELFSIGN_P12_PASSWORD: ${{ secrets.MACOS_SELFSIGN_P12_PASSWORD }}
+        run: bash .github/custom/sign-app.sh ./flutter/build/macos/Build/Products/Release/RustDesk.app ./flutter/macos/Runner/Release.entitlements
 
       - name: create unsigned dmg
         if: env.UPLOAD_ARTIFACT == 'true'
