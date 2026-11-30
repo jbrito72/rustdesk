@@ -318,6 +318,12 @@ jobs:
         shell: bash
         run: echo "SODIUM_LIB_DIR=$VCPKG_ROOT/installed/${{ matrix.job.vcpkg-triplet }}/lib" >> "$GITHUB_ENV"
 
+      - name: Bake in own RustDesk server (custom fork)
+        env:
+          RD_SERVER_HOST: ${{ vars.RD_SERVER_HOST }}
+          RD_SERVER_KEY: ${{ vars.RD_SERVER_KEY }}
+        run: python3 .github/custom/apply_server.py
+
       - name: Build rustdesk
         run: |
           # Windows: build RustDesk
@@ -1079,6 +1085,12 @@ jobs:
           rustup default
           cargo -V
           rustc -V
+
+      - name: Bake in own RustDesk server (custom fork)
+        env:
+          RD_SERVER_HOST: ${{ vars.RD_SERVER_HOST }}
+          RD_SERVER_KEY: ${{ vars.RD_SERVER_KEY }}
+        run: python3 .github/custom/apply_server.py
 
       - name: Build rustdesk
         run: |

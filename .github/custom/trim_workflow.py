@@ -61,5 +61,22 @@ STEP = (
 )
 text = text.replace(ANCHOR, STEP + ANCHOR, 1)
 
+# Bake our own server host + public key into the sources right before the Windows
+# and macOS builds (values come from the RD_SERVER_HOST / RD_SERVER_KEY repo variables).
+SERVER_STEP = (
+    "      - name: Bake in own RustDesk server (custom fork)\n"
+    "        env:\n"
+    "          RD_SERVER_HOST: ${{ vars.RD_SERVER_HOST }}\n"
+    "          RD_SERVER_KEY: ${{ vars.RD_SERVER_KEY }}\n"
+    "        run: python3 .github/custom/apply_server.py\n"
+    "\n"
+)
+for build_anchor in (
+    "      - name: Build rustdesk\n        run: |\n          # Windows: build RustDesk\n",
+    "      - name: Build rustdesk\n        run: |\n          if [ \"${{ matrix.job.target }}\" = \"aarch64-apple-darwin\" ]; then\n",
+):
+    assert text.count(build_anchor) == 1, "build anchor: " + build_anchor[:60]
+    text = text.replace(build_anchor, SERVER_STEP + build_anchor, 1)
+
 open(path, "w").write(text)
 print("ok", sorted(done))

@@ -12,7 +12,14 @@ Branch de trabajo: `custom` = tag upstream + parches mínimos.
   aborta al abrir: `FlutterMacOS.framework` viene firmado por Flutter (otro Team ID) y
   `Contents/MacOS/service` se agrega después de firmar. No usar `--options runtime` con
   firma ad-hoc (reactiva library validation y vuelve a fallar).
-- Servidores: los públicos de RustDesk (sin cambios en el código).
+- Servidor propio: host y llave pública se hornean en el cliente justo antes de compilar
+  (`.github/custom/apply_server.py`, porque la constante vive en el submódulo `hbb_common`).
+  Los valores salen de las *variables* del repo `RD_SERVER_HOST` y `RD_SERVER_KEY`
+  (Settings > Secrets and variables > Actions > Variables). Si faltan, el build FALLA
+  en vez de caer a los servidores públicos.
+  Cambiar de servidor = `gh variable set RD_SERVER_HOST --body nuevo.dominio.com` y recompilar.
+- Actualizaciones: `do_check_software_update` apagado (`patches/10-disable-update-check.patch`),
+  el cliente nunca consulta ni se reemplaza por el oficial.
 
 ## Compilar
 ```sh
