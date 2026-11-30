@@ -229,6 +229,24 @@ try {
     if ($id -notmatch '^\d{6,12}$') { throw "No se pudo leer el ID (respuesta: '$id')." }
     Write-Ok "ID: $id"
 
+    # 5b) comprobación final: volver a leer la configuración DESPUÉS de todo lo demás ----------------
+    Write-Step 'Verificando configuración final'
+    $expected = [ordered]@{ 'custom-rendezvous-server' = $Server; 'key' = $Key }
+    if ($Api) { $expected['api-server'] = $Api }
+    $bad = @()
+    for ($round = 1; $round -le 2; $round++) {
+        $bad = @()
+        foreach ($name in $expected.Keys) {
+            if ((Invoke-Rd $rd @('--option', $name)) -ne $expected[$name]) { $bad += $name }
+        }
+        if (-not $bad) { break }
+        Write-Warn2 "Falta o difiere: $($bad -join ', '). Reaplicando (intento $round)..."
+        foreach ($name in $bad) { Set-RdOption $rd $name $expected[$name] ($name -eq 'key') }
+        Start-Sleep -Seconds 5
+    }
+    if ($bad) { throw "La configuración no quedó guardada: $($bad -join ', '). RustDesk apuntaría a los servidores públicos." }
+    Write-Ok 'servidor, llave y API confirmados en el servicio'
+
     # 6) archivo de resultado protegido ----------------------------------------------------------
     $outFile = Join-Path $OutDir ("rustdesk-{0}.txt" -f $env:COMPUTERNAME)
     @(
