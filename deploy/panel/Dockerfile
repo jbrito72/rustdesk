@@ -8,7 +8,8 @@
 # What differs from upstream's image:
 #   - source pinned to a commit (no :latest), base images pinned to a minor tag
 #   - Go modules bumped to fixed versions (gomod/): govulncheck on the binary is clean
-#   - patches/ applied (404 handler no longer dumps headers/tokens to the log)
+#   - patches/ applied: backend (404 handler no longer dumps headers/tokens to the log),
+#     frontend (English default language, untranslated login messages)
 #   - frontend installed with --frozen-lockfile
 #   - non-root user, no tzdata dependency (-tags timetzdata), no shell scripts baked in
 ARG PANEL_REF=749b84fac1eb22e1278f3453dd9c02f2eac896a4
@@ -22,7 +23,7 @@ ARG TARGETOS
 ARG TARGETARCH
 RUN apk add --no-cache patch
 COPY --from=src / /src
-COPY patches /patches
+COPY patches/backend /patches
 COPY gomod /gomod
 WORKDIR /src
 RUN for p in /patches/*.patch; do echo "applying $p"; patch -p1 < "$p"; done
@@ -32,9 +33,12 @@ RUN cp /gomod/go.mod /gomod/go.sum . \
     go build -trimpath -ldflags="-s -w" -tags timetzdata -o /out/panel .
 
 FROM --platform=$BUILDPLATFORM node:20-alpine AS webbuild
-RUN npm install -g pnpm@9
+RUN npm install -g pnpm@9 && apk add --no-cache patch
 COPY --from=src /soybean-admin /frontend
+COPY patches/frontend /patches
 WORKDIR /frontend
+# patches are relative to the repo root (a/soybean-admin/...), hence -p2 from inside /frontend
+RUN for p in /patches/*.patch; do echo "applying $p"; patch -p2 < "$p"; done
 RUN rm -rf node_modules && pnpm install --frozen-lockfile && pnpm build
 
 FROM alpine:3.22

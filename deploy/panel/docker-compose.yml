@@ -11,6 +11,11 @@ services:
       - "127.0.0.1:21114:8080"
     volumes:
       - ./data:/app/data        # server.yaml + server.db (host dir must be 700, owner 10001)
+    environment:
+      # Must match db.timeZone in server.yaml. The panel stores times in that zone but compares
+      # session expiry against the process-local clock (UTC in the container): without this the
+      # admin token is considered expired immediately and every /admin call returns 401.
+      - TZ=America/Guayaquil
     user: "10001:10001"
     read_only: true
     tmpfs:

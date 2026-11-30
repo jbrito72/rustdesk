@@ -1,0 +1,95 @@
+diff --git a/soybean-admin/src/locales/dayjs.ts b/soybean-admin/src/locales/dayjs.ts
+index e4ef153..8df2fd0 100644
+--- a/soybean-admin/src/locales/dayjs.ts
++++ b/soybean-admin/src/locales/dayjs.ts
+@@ -10,7 +10,7 @@ import { localStg } from '@/utils/storage';
+  *
+  * @param lang
+  */
+-export function setDayjsLocale(lang: App.I18n.LangType = 'zh-CN') {
++export function setDayjsLocale(lang: App.I18n.LangType = 'en-US') {
+   const localMap = {
+     'zh-CN': 'zh-cn',
+     'en-US': 'en',
+@@ -18,7 +18,7 @@ export function setDayjsLocale(lang: App.I18n.LangType = 'zh-CN') {
+     'it-IT': 'it'
+   } satisfies Record<App.I18n.LangType, string>;
+ 
+-  const l = lang || localStg.get('lang') || 'zh-CN';
++  const l = lang || localStg.get('lang') || 'en-US';
+ 
+   locale(localMap[l]);
+ }
+diff --git a/soybean-admin/src/locales/index.ts b/soybean-admin/src/locales/index.ts
+index 40af8a9..b724159 100644
+--- a/soybean-admin/src/locales/index.ts
++++ b/soybean-admin/src/locales/index.ts
+@@ -4,7 +4,7 @@ import { localStg } from '@/utils/storage';
+ import messages from './locale';
+ 
+ const i18n = createI18n({
+-  locale: localStg.get('lang') || 'zh-CN',
++  locale: localStg.get('lang') || 'en-US',
+   fallbackLocale: 'en',
+   messages,
+   legacy: false
+diff --git a/soybean-admin/src/store/modules/app/index.ts b/soybean-admin/src/store/modules/app/index.ts
+index 7209dd7..30c12fe 100644
+--- a/soybean-admin/src/store/modules/app/index.ts
++++ b/soybean-admin/src/store/modules/app/index.ts
+@@ -48,7 +48,7 @@ export const useAppStore = defineStore(SetupStoreId.App, () => {
+     setReloadFlag(true);
+   }
+ 
+-  const locale = ref<App.I18n.LangType>(localStg.get('lang') || 'zh-CN');
++  const locale = ref<App.I18n.LangType>(localStg.get('lang') || 'en-US');
+ 
+   const localeOptions: App.I18n.LangOption[] = [
+     {
+diff --git a/soybean-admin/src/views/_builtin/login/modules/pwd-login.vue b/soybean-admin/src/views/_builtin/login/modules/pwd-login.vue
+index fe4a495..3fcc10f 100644
+--- a/soybean-admin/src/views/_builtin/login/modules/pwd-login.vue
++++ b/soybean-admin/src/views/_builtin/login/modules/pwd-login.vue
+@@ -29,25 +29,25 @@ const rules = computed<Record<keyof Api.Form.LoginForm, App.Global.FormRule[]>>(
+     username: [
+       {
+         required: true,
+-        message: '账号不能为空'
++        message: 'Username is required'
+       }
+     ],
+     password: [
+       {
+         required: true,
+-        message: '密码不能为空'
++        message: 'Password is required'
+       }
+     ],
+     code: [
+       {
+         required: true,
+-        message: '验证码不能为空'
++        message: 'CAPTCHA is required'
+       }
+     ],
+     captchaId: [
+       {
+         required: true,
+-        message: '验证码不能为空'
++        message: 'CAPTCHA is required'
+       }
+     ]
+   };
+diff --git a/soybean-admin/src/views/user/list/components/edit.vue b/soybean-admin/src/views/user/list/components/edit.vue
+index 580271e..2074fc3 100644
+--- a/soybean-admin/src/views/user/list/components/edit.vue
++++ b/soybean-admin/src/views/user/list/components/edit.vue
+@@ -212,7 +212,7 @@ watch(visible, () => {
+         >
+           <NSpace vertical>
+             <NButton v-if="model.tfa_secret !== ''" @click="() => handleLoginVerifyChanged('tfa_check')">
+-              重新绑定
++              Re-bind
+             </NButton>
+             <NQrCode :value="tfaUrl" :size="220" />
+           </NSpace>

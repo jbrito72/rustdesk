@@ -60,7 +60,11 @@ o parar el contenedor unos segundos.
 
 - Fuente fijada a un commit; imágenes base fijadas a versión menor; `pnpm install --frozen-lockfile`.
 - Módulos de Go actualizados (`gomod/`): `govulncheck -mode=binary` limpio.
-- `patches/0001`: el manejador 404 ya no vuelca cabeceras (token `Authorization`) ni cuerpo a los logs.
+- `patches/backend/0001`: el manejador 404 ya no vuelca cabeceras (token `Authorization`) ni cuerpo a los logs.
+- `patches/frontend/0002`: idioma por defecto en inglés y mensajes de validación del login (venían en chino sin traducir).
+- `TZ=America/Guayaquil` en el compose: debe coincidir con `db.timeZone`. Sin eso el token del administrador se
+  considera caducado al instante (el panel guarda horas en la zona configurada pero compara con el reloj UTC del
+  contenedor) y todo `/admin` responde 401 tras iniciar sesión.
 - Sin root (uid 10001), sistema de archivos de solo lectura, `cap_drop: ALL`, 256 MB / 0,5 CPU.
 - `server.yaml` con `showSql: false`, `printRequestLog: false`, `debugMode: false`, zona horaria America/Guayaquil.
 - No definir nunca la variable `E2E_SKIP_CAPTCHA` (apaga el CAPTCHA del administrador).
