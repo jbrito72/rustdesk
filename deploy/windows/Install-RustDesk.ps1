@@ -1,0 +1,250 @@
+<#
+.SYNOPSIS
+  Instala RustDesk en una PC Windows, la apunta a un servidor propio y deja el acceso desatendido listo.
+
+.DESCRIPTION
+  1. Comprueba red (DNS, TCP 21116/21117 y la API si se indica).
+  2. Descarga (o usa) el instalador, verifica su SHA-256 y su firma Authenticode.
+  3. Instala en silencio (servicio de Windows: arranca con el equipo y maneja UAC).
+  4. Configura servidor de ID, llave pública, API y desactiva la búsqueda de actualizaciones.
+  5. Pone una contraseña permanente (aleatoria si no se indica) y lee el ID.
+  6. Guarda ID y contraseña en un archivo protegido (solo Administradores/SYSTEM). NO imprime la contraseña.
+
+  Los comandos `--silent-install`, `--option`, `--password` y `--get-id` salen del código del cliente
+  (src/core_main.rs); requieren RustDesk instalado y privilegios de administrador.
+
+.PARAMETER Server   Servidor de ID/relay (hbbs/hbbr), p. ej. rd.ejemplo.com
+.PARAMETER Key      Llave pública del servidor (contenido de id_ed25519.pub)
+.PARAMETER Api      URL de la API/panel (opcional), p. ej. https://panel.ejemplo.com
+.PARAMETER InstallerPath  Instalador local (.exe) en vez de descargar el oficial.
+.PARAMETER Version  Versión oficial a descargar (por defecto 1.5.3).
+.PARAMETER ExpectedSha256  SHA-256 esperado del instalador. Para 1.5.3 oficial ya viene incluido.
+.PARAMETER Password Contraseña permanente. Si se omite se genera una aleatoria de 20 caracteres.
+.PARAMETER OutDir   Carpeta donde dejar el archivo con ID y contraseña (por defecto, junto al script).
+.PARAMETER AllowUnsigned  Permite instaladores sin firma válida (p. ej. tu propia compilación).
+.PARAMETER KeepUpdateCheck  No desactiva la búsqueda de actualizaciones.
+.PARAMETER SkipNetworkCheck Continúa aunque falle la comprobación de red.
+
+.EXAMPLE
+  .\Install-RustDesk.ps1 -Server rd.ejemplo.com -Key 'AbC...=' -Api https://panel.ejemplo.com
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Server,
+    [Parameter(Mandatory)][string]$Key,
+    [string]$Api = '',
+    [string]$InstallerPath = '',
+    [string]$Version = '1.5.3',
+    [string]$ExpectedSha256 = '',
+    [string]$Password = '',
+    [string]$OutDir = '',
+    [switch]$AllowUnsigned,
+    [switch]$KeepUpdateCheck,
+    [switch]$SkipNetworkCheck,
+    [switch]$Elevated
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+# SHA-256 publicado por GitHub para el instalador oficial rustdesk-1.5.3-x86_64.exe
+$OfficialSha256 = @{ '1.5.3' = '523ba0efbf62a21739961b62c7daaffb44d3da86139c546b364fd4e1333ed249' }
+
+function Write-Step([string]$m) { Write-Host "==> $m" -ForegroundColor Cyan }
+function Write-Ok([string]$m)   { Write-Host "    OK  $m" -ForegroundColor Green }
+function Write-Warn2([string]$m){ Write-Host "    !!  $m" -ForegroundColor Yellow }
+
+function Test-IsAdmin {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    return ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function New-RandomPassword([int]$Length = 20) {
+    # sin caracteres ambiguos (0/O, 1/l/I) y solo alfanumérico: sin problemas de comillas en la línea de comandos
+    $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'.ToCharArray()
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $bytes = New-Object byte[] 4
+        $out = New-Object System.Text.StringBuilder
+        while ($out.Length -lt $Length) {
+            $rng.GetBytes($bytes)
+            $n = [BitConverter]::ToUInt32($bytes, 0)
+            # descarta valores que sesgarían la distribución
+            if ($n -lt ([uint32]::MaxValue - ([uint32]::MaxValue % $alphabet.Length))) {
+                [void]$out.Append($alphabet[$n % $alphabet.Length])
+            }
+        }
+        return $out.ToString()
+    } finally { $rng.Dispose() }
+}
+
+function Invoke-Rd([string]$Exe, [string[]]$Arguments, [bool]$Fallback = $true) {
+    # RustDesk es una aplicación "de ventana": su salida no llega a la consola, por eso se redirige a archivos
+    $o = [IO.Path]::GetTempFileName(); $e = [IO.Path]::GetTempFileName()
+    try {
+        $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -NoNewWindow -Wait -PassThru `
+             -RedirectStandardOutput $o -RedirectStandardError $e
+        $text = ((Get-Content -Raw -LiteralPath $o -ErrorAction SilentlyContinue) + '').Trim()
+        if (-not $text -and $Fallback) {
+            # alternativa (solo lecturas): forzar la espera con una tubería
+            $text = ((& $Exe @Arguments 2>&1 | Out-String) + '').Trim()
+        }
+        return $text
+    } finally { Remove-Item -LiteralPath $o, $e -Force -ErrorAction SilentlyContinue }
+}
+
+function Set-RdOption([string]$Exe, [string]$Name, [string]$Value, [bool]$Secret = $false) {
+    for ($i = 1; $i -le 12; $i++) {
+        [void](Invoke-Rd $Exe @('--option', $Name, $Value) $false)
+        $now = Invoke-Rd $Exe @('--option', $Name)
+        if ($now -eq $Value) { return }
+        Start-Sleep -Seconds 5      # el servicio puede estar arrancando todavía
+    }
+    $shown = if ($Secret) { $Value.Substring(0, [Math]::Min(6, $Value.Length)) + '...' } else { $Value }
+    throw "No se pudo fijar la opción '$Name' = '$shown' (el servicio de RustDesk no respondió)."
+}
+
+# --- elevación automática ----------------------------------------------------------------------
+if (-not (Test-IsAdmin)) {
+    Write-Host 'Se necesitan privilegios de administrador; solicitando elevación...' -ForegroundColor Yellow
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath), '-Elevated')
+    foreach ($kv in $PSBoundParameters.GetEnumerator()) {
+        if ($kv.Key -eq 'Elevated') { continue }
+        if ($kv.Value -is [System.Management.Automation.SwitchParameter]) {
+            if ($kv.Value.IsPresent) { $argList += "-$($kv.Key)" }
+        } else {
+            $argList += "-$($kv.Key)"; $argList += ('"{0}"' -f ($kv.Value -replace '"', '\"'))
+        }
+    }
+    Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs
+    exit 0
+}
+
+$downloaded = $false
+$installer = ''
+$code = 1
+try {
+    $Server = $Server.Trim(); $Key = $Key.Trim(); $Api = $Api.Trim().TrimEnd('/')
+    if ($Server -notmatch '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$') { throw "Servidor inválido: '$Server'" }
+    if ($Key -notmatch '^[A-Za-z0-9+/]{43}=$') { throw 'La llave no parece una llave pública ed25519 (44 caracteres base64).' }
+    if ($Api -and $Api -notmatch '^https?://') { throw 'La API debe empezar por http:// o https://' }
+    if (-not $OutDir) { $OutDir = Split-Path -Parent $PSCommandPath }
+    if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir | Out-Null }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+    # 1) red -------------------------------------------------------------------------------------
+    Write-Step "Comprobando red hacia $Server"
+    $netOk = $true
+    try { $ips = [System.Net.Dns]::GetHostAddresses($Server); Write-Ok "DNS: $($ips[0].IPAddressToString)" }
+    catch { $netOk = $false; Write-Warn2 "No resuelve $Server" }
+    foreach ($port in 21116, 21117) {
+        $r = Test-NetConnection -ComputerName $Server -Port $port -WarningAction SilentlyContinue
+        if ($r.TcpTestSucceeded) { Write-Ok "TCP $port abierto" } else { $netOk = $false; Write-Warn2 "TCP $port bloqueado" }
+    }
+    if ($Api) {
+        try { $resp = Invoke-WebRequest -Uri "$Api/api/login-options" -UseBasicParsing -TimeoutSec 15; Write-Ok "API responde ($($resp.StatusCode))" }
+        catch { $netOk = $false; Write-Warn2 "La API $Api no respondió" }
+    }
+    if (-not $netOk -and -not $SkipNetworkCheck) {
+        throw 'La comprobación de red falló. Revisa firewall/DNS (o usa -SkipNetworkCheck).'
+    }
+
+    # 2) instalador ------------------------------------------------------------------------------
+    if ($InstallerPath) {
+        if (-not (Test-Path -LiteralPath $InstallerPath)) { throw "No existe el instalador: $InstallerPath" }
+        $installer = (Resolve-Path -LiteralPath $InstallerPath).Path
+    } else {
+        $installer = Join-Path ([IO.Path]::GetTempPath()) "rustdesk-$Version-x86_64.exe"
+        $url = "https://github.com/rustdesk/rustdesk/releases/download/$Version/rustdesk-$Version-x86_64.exe"
+        Write-Step "Descargando RustDesk $Version oficial"
+        Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
+        $downloaded = $true
+    }
+    if (-not $ExpectedSha256 -and -not $InstallerPath -and $OfficialSha256.ContainsKey($Version)) {
+        $ExpectedSha256 = $OfficialSha256[$Version]
+    }
+    $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLower()
+    Write-Step 'Verificando instalador'
+    Write-Ok "SHA-256 $hash"
+    if ($ExpectedSha256) {
+        if ($hash -ne $ExpectedSha256.ToLower()) { throw "El SHA-256 NO coincide (esperado $ExpectedSha256). Se aborta." }
+        Write-Ok 'La huella coincide con la esperada'
+    } else {
+        Write-Warn2 'Sin SHA-256 de referencia: comprueba la huella a mano.'
+    }
+    $sig = Get-AuthenticodeSignature -LiteralPath $installer
+    $signer = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '(sin firma)' }
+    if ($sig.Status -eq 'Valid') { Write-Ok "Firma válida: $signer" }
+    elseif ($AllowUnsigned) { Write-Warn2 "Firma: $($sig.Status) ($signer). Continuando por -AllowUnsigned." }
+    else { throw "El instalador no tiene firma válida (estado: $($sig.Status)). Usa -AllowUnsigned solo si es tu propia compilación." }
+
+    # 3) instalación -----------------------------------------------------------------------------
+    $rd = Join-Path $env:ProgramFiles 'RustDesk\RustDesk.exe'
+    Write-Step 'Instalando en silencio'
+    $p = Start-Process -FilePath $installer -ArgumentList '--silent-install' -Wait -PassThru
+    Write-Ok "instalador terminó (código $($p.ExitCode))"
+    $deadline = (Get-Date).AddSeconds(120)
+    while (-not (Test-Path -LiteralPath $rd) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 3 }
+    if (-not (Test-Path -LiteralPath $rd)) { throw "No aparece $rd tras la instalación." }
+    $svc = $null
+    while ((Get-Date) -lt $deadline) {
+        $svc = Get-Service -Name 'RustDesk' -ErrorAction SilentlyContinue
+        if ($svc -and $svc.Status -eq 'Running') { break }
+        if ($svc -and $svc.Status -ne 'Running') { try { Start-Service -Name 'RustDesk' } catch { } }
+        Start-Sleep -Seconds 3
+    }
+    if (-not $svc -or (Get-Service -Name 'RustDesk').Status -ne 'Running') { throw 'El servicio de RustDesk no está en ejecución.' }
+    Write-Ok 'servicio RustDesk en ejecución'
+    Start-Sleep -Seconds 5
+
+    # 4) configuración ---------------------------------------------------------------------------
+    Write-Step 'Configurando servidor'
+    Set-RdOption $rd 'custom-rendezvous-server' $Server
+    Set-RdOption $rd 'key' $Key $true
+    if ($Api) { Set-RdOption $rd 'api-server' $Api }
+    if (-not $KeepUpdateCheck) { Set-RdOption $rd 'enable-check-update' 'N' }
+    Write-Ok "servidor=$Server api=$(if ($Api) { $Api } else { '(ninguna)' })"
+
+    # 5) contraseña permanente e ID --------------------------------------------------------------
+    Write-Step 'Fijando contraseña permanente'
+    $generated = $false
+    if (-not $Password) { $Password = New-RandomPassword 20; $generated = $true }
+    $res = Invoke-Rd $rd @('--password', $Password) $false
+    if ($res -notmatch 'Done') { Write-Warn2 "Respuesta inesperada de --password: '$res'" } else { Write-Ok 'contraseña establecida' }
+
+    $id = ''
+    for ($i = 1; $i -le 12 -and $id -notmatch '^\d{6,12}$'; $i++) {
+        $id = (Invoke-Rd $rd @('--get-id')).Trim()
+        if ($id -notmatch '^\d{6,12}$') { Start-Sleep -Seconds 5 }
+    }
+    if ($id -notmatch '^\d{6,12}$') { throw "No se pudo leer el ID (respuesta: '$id')." }
+    Write-Ok "ID: $id"
+
+    # 6) archivo de resultado protegido ----------------------------------------------------------
+    $outFile = Join-Path $OutDir ("rustdesk-{0}.txt" -f $env:COMPUTERNAME)
+    @(
+        "equipo:     $env:COMPUTERNAME",
+        "fecha:      $((Get-Date).ToString('yyyy-MM-dd HH:mm'))",
+        "version:    $Version",
+        "servidor:   $Server",
+        "api:        $Api",
+        "ID:         $id",
+        "contrasena: $Password"
+    ) | Set-Content -LiteralPath $outFile -Encoding UTF8
+    & icacls.exe $outFile /inheritance:r /grant:r '*S-1-5-32-544:(F)' '*S-1-5-18:(F)' | Out-Null
+    Write-Step 'Listo'
+    Write-Host "    Datos de acceso guardados en: $outFile" -ForegroundColor Green
+    Write-Host '    (solo Administradores/SYSTEM). Cópialos a tu gestor de contraseñas y borra el archivo.' -ForegroundColor Green
+    if ($generated) { Write-Host '    La contraseña se generó aleatoriamente; no se muestra en pantalla.' }
+    $code = 0
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    $code = 1
+}
+finally {
+    if ($downloaded -and (Test-Path -LiteralPath $installer)) { Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue }
+}
+if ($Elevated) { Read-Host 'Pulsa Enter para cerrar' | Out-Null }
+exit $code
