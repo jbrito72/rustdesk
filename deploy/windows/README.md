@@ -9,13 +9,20 @@ deja el acceso desatendido listo. No contiene ningún servidor ni llave: se pasa
 
 Qué hace, en orden: comprueba red (DNS, TCP 21116/21117, API) → descarga el instalador oficial, verifica
 **SHA-256** (incluido para 1.5.3) y **firma Authenticode** → `--silent-install` (servicio de Windows) →
-`--option custom-rendezvous-server / key / api-server / enable-check-update N` → contraseña permanente
-(aleatoria de 20 caracteres) → `--get-id` → guarda ID y contraseña en `rustdesk-<EQUIPO>.txt`, solo
-Administradores/SYSTEM. **La contraseña no se imprime.** Copiarla a un gestor de contraseñas y borrar el archivo.
-Se eleva a administrador por sí solo.
+`--option custom-rendezvous-server / key / api-server / enable-check-update N` → acceso desatendido
+(`approve-mode=password`: sin botón Aceptar; `verification-method=use-permanent-password`: sin contraseña
+temporal; `direct-server=N`: sin acceso directo por IP) → `--password` → `--get-id` → guarda el ID en
+`rustdesk-<EQUIPO>.txt`, solo Administradores/SYSTEM. Se eleva a administrador por sí solo.
+
+**Contraseña permanente:** por defecto el script la **pide al empezar** (dos veces, sin mostrarla, mínimo 12
+caracteres; se puede pegar desde el gestor). Así no queda escrita en el script, en la línea de comandos ni en
+el historial de PowerShell, y **no se guarda en el archivo**. RustDesk la almacena como hash. Con
+`-RandomPassword` genera una aleatoria de 20 caracteres por equipo, que sí va al archivo (copiarla al gestor y
+borrar el archivo). Los argumentos se citan con las reglas de Windows, así que la contraseña puede tener
+espacios, comillas o barras.
 
 Opciones: `-InstallerPath` (usar un .exe local, p. ej. tu compilación; con `-AllowUnsigned`),
-`-Version`/`-ExpectedSha256` (otra versión oficial), `-Password`, `-OutDir`, `-KeepUpdateCheck`,
+`-Version`/`-ExpectedSha256` (otra versión oficial), `-RandomPassword`, `-OutDir`, `-KeepUpdateCheck`,
 `-SkipNetworkCheck`.
 
 ## Estado de la validación

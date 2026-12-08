@@ -7,8 +7,13 @@
   2. Descarga (o usa) el instalador, verifica su SHA-256 y su firma Authenticode.
   3. Instala en silencio (servicio de Windows: arranca con el equipo y maneja UAC).
   4. Configura servidor de ID, llave pública, API y desactiva la búsqueda de actualizaciones.
-  5. Pone una contraseña permanente (aleatoria si no se indica) y lee el ID.
-  6. Guarda ID y contraseña en un archivo protegido (solo Administradores/SYSTEM). NO imprime la contraseña.
+     Acceso desatendido: solo contraseña permanente (sin botón "Aceptar" ni contraseña temporal)
+     y sin acceso directo por IP (todo pasa por el servidor propio).
+  5. Pone la contraseña permanente y lee el ID. Por defecto la PIDE al empezar (dos veces, sin mostrarla):
+     así no queda escrita en el script, en la línea de comandos ni en el historial de PowerShell.
+     Con -RandomPassword genera una aleatoria distinta por equipo.
+  6. Guarda el ID en un archivo protegido (solo Administradores/SYSTEM). La contraseña solo se escribe
+     en ese archivo si fue aleatoria (-RandomPassword). Nunca se imprime.
 
   Los comandos `--silent-install`, `--option`, `--password` y `--get-id` salen del código del cliente
   (src/core_main.rs); requieren RustDesk instalado y privilegios de administrador.
@@ -19,8 +24,9 @@
 .PARAMETER InstallerPath  Instalador local (.exe) en vez de descargar el oficial.
 .PARAMETER Version  Versión oficial a descargar (por defecto 1.5.3).
 .PARAMETER ExpectedSha256  SHA-256 esperado del instalador. Para 1.5.3 oficial ya viene incluido.
-.PARAMETER Password Contraseña permanente. Si se omite se genera una aleatoria de 20 caracteres.
-.PARAMETER OutDir   Carpeta donde dejar el archivo con ID y contraseña (por defecto, junto al script).
+.PARAMETER RandomPassword  Genera una contraseña aleatoria de 20 caracteres en vez de pedirla
+                  (se guarda en el archivo protegido). Sin este parámetro se pide por teclado.
+.PARAMETER OutDir   Carpeta donde dejar el archivo con el ID (por defecto, junto al script).
 .PARAMETER AllowUnsigned  Permite instaladores sin firma válida (p. ej. tu propia compilación).
 .PARAMETER KeepUpdateCheck  No desactiva la búsqueda de actualizaciones.
 .PARAMETER SkipNetworkCheck Continúa aunque falle la comprobación de red.
@@ -36,7 +42,7 @@ param(
     [string]$InstallerPath = '',
     [string]$Version = '1.5.3',
     [string]$ExpectedSha256 = '',
-    [string]$Password = '',
+    [switch]$RandomPassword,
     [string]$OutDir = '',
     [switch]$AllowUnsigned,
     [switch]$KeepUpdateCheck,
@@ -79,11 +85,56 @@ function New-RandomPassword([int]$Length = 20) {
     } finally { $rng.Dispose() }
 }
 
+function ConvertFrom-SecureText([Security.SecureString]$Secure) {
+    # SecureString -> texto, liberando la copia en memoria no administrada
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure)
+    try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+}
+
+function Read-PermanentPassword([int]$MinLength = 12) {
+    # Pide la contraseña dos veces sin mostrarla; no queda en el script, la línea de comandos ni el historial
+    for ($try = 1; $try -le 3; $try++) {
+        $first = ConvertFrom-SecureText (Read-Host 'Contraseña permanente (no se ve al escribir; puedes pegarla)' -AsSecureString)
+        if ($first.Length -lt $MinLength) { Write-Warn2 "Muy corta: mínimo $MinLength caracteres."; continue }
+        $second = ConvertFrom-SecureText (Read-Host 'Repítela' -AsSecureString)
+        # comparación exacta: distingue mayúsculas y minúsculas
+        if (-not [string]::Equals($first, $second, [StringComparison]::Ordinal)) { Write-Warn2 'No coinciden.'; continue }
+        return $first
+    }
+    throw 'No se ingresó una contraseña válida (3 intentos).'
+}
+
+function ConvertTo-NativeArg([string]$Value) {
+    # Start-Process une los argumentos con espacios SIN comillas: un valor con espacios o comillas
+    # (p. ej. una contraseña) se partiría. Se cita con las reglas de Windows (CommandLineToArgvW).
+    if ($Value -and $Value -notmatch '[\s"]') { return $Value }
+    $bs = [char]92
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('"')
+    $pending = 0
+    foreach ($c in $Value.ToCharArray()) {
+        if ($c -eq $bs) { $pending++; continue }
+        if ($c -eq [char]34) {
+            # las barras antes de una comilla se duplican y la comilla se escapa
+            [void]$sb.Append($bs, 2 * $pending + 1).Append('"')
+            $pending = 0
+            continue
+        }
+        if ($pending) { [void]$sb.Append($bs, $pending); $pending = 0 }
+        [void]$sb.Append($c)
+    }
+    # las barras finales se duplican para no escapar la comilla de cierre
+    [void]$sb.Append($bs, 2 * $pending).Append('"')
+    return $sb.ToString()
+}
+
 function Invoke-Rd([string]$Exe, [string[]]$Arguments, [bool]$Fallback = $true) {
     # RustDesk es una aplicación "de ventana": su salida no llega a la consola, por eso se redirige a archivos
     $o = [IO.Path]::GetTempFileName(); $e = [IO.Path]::GetTempFileName()
     try {
-        $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -NoNewWindow -PassThru `
+        $quoted = @($Arguments | ForEach-Object { ConvertTo-NativeArg $_ })
+        $p = Start-Process -FilePath $Exe -ArgumentList $quoted -NoNewWindow -PassThru `
              -RedirectStandardOutput $o -RedirectStandardError $e
         if (-not $p.WaitForExit(60000)) {
             try { $p.Kill() } catch { }
@@ -98,11 +149,13 @@ function Invoke-Rd([string]$Exe, [string[]]$Arguments, [bool]$Fallback = $true) 
     } finally { Remove-Item -LiteralPath $o, $e -Force -ErrorAction SilentlyContinue }
 }
 
-function Set-RdOption([string]$Exe, [string]$Name, [string]$Value, [bool]$Secret = $false) {
+function Set-RdOption([string]$Exe, [string]$Name, [string]$Value, [bool]$Secret = $false, [string[]]$Accept = @()) {
+    # $Accept: otras lecturas válidas (p. ej. '' cuando el valor coincide con el de por defecto y no se guarda)
+    $ok = @($Value) + $Accept
     for ($i = 1; $i -le 12; $i++) {
         [void](Invoke-Rd $Exe @('--option', $Name, $Value) $false)
         $now = Invoke-Rd $Exe @('--option', $Name)
-        if ($now -eq $Value) { return }
+        if ($ok -ccontains $now) { return }
         Start-Sleep -Seconds 5      # el servicio puede estar arrancando todavía
     }
     $shown = if ($Secret) { $Value.Substring(0, [Math]::Min(6, $Value.Length)) + '...' } else { $Value }
@@ -127,6 +180,7 @@ if (-not (Test-IsAdmin)) {
 
 $downloaded = $false
 $installer = ''
+$Password = ''
 $code = 1
 try {
     $Server = $Server.Trim(); $Key = $Key.Trim(); $Api = $Api.Trim().TrimEnd('/')
@@ -136,6 +190,16 @@ try {
     if (-not $OutDir) { $OutDir = Split-Path -Parent $PSCommandPath }
     if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir | Out-Null }
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+    # 0) contraseña: se pide al principio para poder dejar el script trabajando solo ----------------
+    $generated = $false
+    if ($RandomPassword) {
+        $Password = New-RandomPassword 20; $generated = $true
+    } else {
+        Write-Step 'Contraseña permanente para el acceso desatendido'
+        $Password = Read-PermanentPassword 12
+        Write-Ok 'contraseña recibida (no se muestra ni se guarda en archivos)'
+    }
 
     # 1) red -------------------------------------------------------------------------------------
     Write-Step "Comprobando red hacia $Server"
@@ -214,12 +278,20 @@ try {
     if (-not $KeepUpdateCheck) { Set-RdOption $rd 'enable-check-update' 'N' }
     Write-Ok "servidor=$Server api=$(if ($Api) { $Api } else { '(ninguna)' })"
 
+    # acceso desatendido: entra solo quien tenga la contraseña permanente (src: password_security.rs)
+    Write-Step 'Configurando acceso desatendido'
+    Set-RdOption $rd 'approve-mode' 'password'                         # sin botón "Aceptar"
+    Set-RdOption $rd 'verification-method' 'use-permanent-password'    # sin contraseña temporal
+    Set-RdOption $rd 'direct-server' 'N' $false @('')                  # sin acceso directo por IP
+    Write-Ok 'solo contraseña permanente, sin clic, sin IP directa'
+
     # 5) contraseña permanente e ID --------------------------------------------------------------
     Write-Step 'Fijando contraseña permanente'
-    $generated = $false
-    if (-not $Password) { $Password = New-RandomPassword 20; $generated = $true }
     $res = Invoke-Rd $rd @('--password', $Password) $false
-    if ($res -notmatch 'Done') { Write-Warn2 "Respuesta inesperada de --password: '$res'" } else { Write-Ok 'contraseña establecida' }
+    if ($res -notmatch 'Done') {
+        Write-Warn2 "Respuesta inesperada de --password: '$res'"
+        Write-Warn2 'Comprueba la contraseña conectándote a este equipo antes de irte.'
+    } else { Write-Ok 'contraseña establecida' }
 
     $id = ''
     for ($i = 1; $i -le 12 -and $id -notmatch '^\d{6,12}$'; $i++) {
@@ -231,38 +303,57 @@ try {
 
     # 5b) comprobación final: volver a leer la configuración DESPUÉS de todo lo demás ----------------
     Write-Step 'Verificando configuración final'
-    $expected = [ordered]@{ 'custom-rendezvous-server' = $Server; 'key' = $Key }
+    $expected = [ordered]@{
+        'custom-rendezvous-server' = $Server
+        'key'                      = $Key
+        'approve-mode'             = 'password'
+        'verification-method'      = 'use-permanent-password'
+    }
     if ($Api) { $expected['api-server'] = $Api }
     $bad = @()
     for ($round = 1; $round -le 2; $round++) {
         $bad = @()
         foreach ($name in $expected.Keys) {
-            if ((Invoke-Rd $rd @('--option', $name)) -ne $expected[$name]) { $bad += $name }
+            if ((Invoke-Rd $rd @('--option', $name)) -cne $expected[$name]) { $bad += $name }
         }
+        # acceso directo por IP: solo se activa con 'Y'
+        if ((Invoke-Rd $rd @('--option', 'direct-server')) -eq 'Y') { $bad += 'direct-server' }
         if (-not $bad) { break }
         Write-Warn2 "Falta o difiere: $($bad -join ', '). Reaplicando (intento $round)..."
-        foreach ($name in $bad) { Set-RdOption $rd $name $expected[$name] ($name -eq 'key') }
+        foreach ($name in $bad) {
+            if ($name -eq 'direct-server') { Set-RdOption $rd 'direct-server' 'N' $false @('') }
+            else { Set-RdOption $rd $name $expected[$name] ($name -eq 'key') }
+        }
         Start-Sleep -Seconds 5
     }
-    if ($bad) { throw "La configuración no quedó guardada: $($bad -join ', '). RustDesk apuntaría a los servidores públicos." }
-    Write-Ok 'servidor, llave y API confirmados en el servicio'
+    if ($bad) { throw "La configuración no quedó guardada: $($bad -join ', '). Revisa antes de dejar el equipo." }
+    Write-Ok 'servidor, llave, API y acceso desatendido confirmados en el servicio'
 
     # 6) archivo de resultado protegido ----------------------------------------------------------
     $outFile = Join-Path $OutDir ("rustdesk-{0}.txt" -f $env:COMPUTERNAME)
-    @(
+    $lines = @(
         "equipo:     $env:COMPUTERNAME",
         "fecha:      $((Get-Date).ToString('yyyy-MM-dd HH:mm'))",
         "version:    $Version",
         "servidor:   $Server",
         "api:        $Api",
-        "ID:         $id",
-        "contrasena: $Password"
-    ) | Set-Content -LiteralPath $outFile -Encoding UTF8
+        "ID:         $id"
+    )
+    # la contraseña solo va al archivo si fue aleatoria (si la escribiste tú, ya la tienes)
+    if ($generated) { $lines += "contrasena: $Password" }
+    $lines | Set-Content -LiteralPath $outFile -Encoding UTF8
     & icacls.exe $outFile /inheritance:r /grant:r '*S-1-5-32-544:(F)' '*S-1-5-18:(F)' | Out-Null
     Write-Step 'Listo'
-    Write-Host "    Datos de acceso guardados en: $outFile" -ForegroundColor Green
-    Write-Host '    (solo Administradores/SYSTEM). Cópialos a tu gestor de contraseñas y borra el archivo.' -ForegroundColor Green
-    if ($generated) { Write-Host '    La contraseña se generó aleatoriamente; no se muestra en pantalla.' }
+    Write-Host ''
+    Write-Host "    ID DE ESTE EQUIPO:  $id" -ForegroundColor Green
+    Write-Host ''
+    Write-Host "    Datos guardados en: $outFile (solo Administradores/SYSTEM)." -ForegroundColor Green
+    if ($generated) {
+        Write-Host '    La contraseña se generó aleatoriamente y está en ese archivo; no se muestra en pantalla.'
+        Write-Host '    Cópiala a tu gestor de contraseñas y borra el archivo.' -ForegroundColor Green
+    } else {
+        Write-Host '    Anota el ID en tu gestor junto a la contraseña. Prueba conectarte antes de irte.' -ForegroundColor Green
+    }
     $code = 0
 }
 catch {
@@ -271,6 +362,7 @@ catch {
 }
 finally {
     if ($downloaded -and (Test-Path -LiteralPath $installer)) { Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue }
+    $Password = $null   # no dejar la contraseña en la sesión
 }
 if ($Elevated) { Read-Host 'Pulsa Enter para cerrar' | Out-Null }
 exit $code
